@@ -12,13 +12,12 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 DIST="$ROOT/dist"
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/xebug-matrix.XXXXXX")"
-LOGS="$WORK/logs"
+LOGS="$DIST/test-logs"
 
-bash "$ROOT/tools/test_textkit.sh"
+mkdir -p "$LOGS"
+XEBUG_TEST_LOG_DIR="$LOGS/textkit-m0" bash "$ROOT/tools/test_textkit.sh"
 bash "$ROOT/tools/assemble_addons.sh" all
 bash "$ROOT/tools/check_addons.sh"
-
-mkdir -p "$WORK" "$LOGS"
 
 make_project() {
 	local name="$1"
@@ -50,10 +49,11 @@ EOF
 import_project() {
 	local name="$1"
 	local proj="$2"
-	timeout 180 godot --headless --editor --path "$proj" --quit > "$LOGS/$name-import.log" 2>&1 || true
-	if grep -qE 'SCRIPT ERROR|Parse Error|Compile Error' "$LOGS/$name-import.log"; then
-		echo "== $name import failed =="
-		grep -nE 'SCRIPT ERROR|Parse Error|Compile Error' "$LOGS/$name-import.log" | head -30
+	local status=0
+	timeout 180 godot --headless --editor --path "$proj" --quit > "$LOGS/$name-import.log" 2>&1 || status=$?
+	if (( status != 0 )) || grep -qE 'SCRIPT ERROR|Parse Error|Compile Error' "$LOGS/$name-import.log"; then
+		echo "== $name import failed == (Godot exit status: $status)"
+		tail -n 30 "$LOGS/$name-import.log"
 		exit 1
 	fi
 }
@@ -62,15 +62,16 @@ run_suite() {
 	local name="$1"
 	local proj="$2"
 	import_project "$name" "$proj"
-	timeout 180 godot --headless --path "$proj" --quit-after 30 > "$LOGS/$name-test.log" 2>&1 || true
-	if grep -qE 'SCRIPT ERROR|Parse Error|Compile Error|ERROR: Failed to load script' "$LOGS/$name-test.log"; then
-		echo "== $name runtime errors =="
-		grep -nE 'SCRIPT ERROR|Parse Error|Compile Error|ERROR: Failed to load script' "$LOGS/$name-test.log" | head -40
+	local status=0
+	timeout 180 godot --headless --path "$proj" --quit-after 30 > "$LOGS/$name-test.log" 2>&1 || status=$?
+	if (( status != 0 )) || grep -qE 'SCRIPT ERROR|Parse Error|Compile Error|ERROR: Failed to load script' "$LOGS/$name-test.log"; then
+		echo "== $name runtime errors == (Godot exit status: $status)"
+		tail -n 40 "$LOGS/$name-test.log"
 		exit 1
 	fi
 	if ! grep -qE 'Results: [0-9]+ passed, 0 failed, 0 errors' "$LOGS/$name-test.log"; then
 		echo "== $name suite failed =="
-		grep -nE 'Results:|FAIL|SCRIPT ERROR|Parse Error' "$LOGS/$name-test.log" | head -40
+		tail -n 40 "$LOGS/$name-test.log"
 		exit 1
 	fi
 	echo "== $name: $(grep -oE 'Results: [0-9]+ passed, 0 failed, 0 errors' "$LOGS/$name-test.log" | tail -1) =="
