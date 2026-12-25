@@ -257,7 +257,7 @@ func selected_kind() -> String:
 	return _selected_kind
 
 
-## Returns the selected element key (path or signal name).
+## Returns the selected element key (path or signal ID).
 func selected_key() -> String:
 	return _selected_key
 
@@ -673,18 +673,18 @@ func _draw_hubs(view: Rect2) -> void:
 		var rect: Rect2 = _layout.hub_rect(index)
 		if not view.intersects(rect):
 			continue
-		var signal_name: String = String(hub.get("signal_name", ""))
-		var entry: Dictionary = _signal_entry(signal_name)
-		if not _filter.allows_signal(signal_name, entry):
+		var signal_id: String = String(hub["signal_id"])
+		var entry: Dictionary = _signal_entry(signal_id)
+		if not _filter.allows_signal(signal_id, entry):
 			continue
 		_draw_hub(index, hub, rect, entry)
 
 
 func _draw_hub(index: int, hub: Dictionary, rect: Rect2, entry: Dictionary) -> void:
-	var signal_name: String = String(hub.get("signal_name", ""))
-	var is_hovered: bool = _hover_kind == "hub" and _hover_key == signal_name
-	var is_selected: bool = _selected_kind == "hub" and _selected_key == signal_name
-	var dimmed: bool = _is_hub_dimmed(signal_name)
+	var signal_id: String = String(hub["signal_id"])
+	var is_hovered: bool = _hover_kind == "hub" and _hover_key == signal_id
+	var is_selected: bool = _selected_kind == "hub" and _selected_key == signal_id
+	var dimmed: bool = _is_hub_dimmed(signal_id)
 	var alpha: float = DIMMED_ALPHA if dimmed else 1.0
 	var state: String = String(entry.get("state", "healthy"))
 	var builtin: bool = bool(entry.get("builtin", false))
@@ -714,7 +714,7 @@ func _draw_hub(index: int, hub: Dictionary, rect: Rect2, entry: Dictionary) -> v
 		)
 
 	if _zoom >= LOD_LABELS_MAX:
-		var label: String = _ellipsize(signal_name, rect.size.x - 12.0, _small_font_size)
+		var label: String = _ellipsize(String(hub["label"]), rect.size.x - 12.0, _small_font_size)
 		var baseline: float = rect.position.y + (rect.size.y + _font.get_ascent(_small_font_size) - _font.get_descent(_small_font_size)) * 0.5
 		var text_color: Color = TEXT_COLOR
 		text_color.a *= alpha
@@ -807,7 +807,7 @@ func _ensure_arrow_geometry() -> void:
 		_arrow_styles.append(style)
 		_arrow_roles.append(String(arrow.get("color_role", arrow.get("kind", "declared"))))
 		_arrow_kinds.append(String(arrow.get("kind", "")))
-		_arrow_signals.append(String(arrow.get("signal_name", "")))
+		_arrow_signals.append(String(arrow["signal_id"]))
 		var rows: PackedInt32Array = PackedInt32Array()
 		if String(arrow.get("from_kind", "")) == "row":
 			rows.append(int(arrow.get("from_index", -1)))
@@ -913,8 +913,8 @@ func _edge_visible(arrow: Dictionary) -> bool:
 			return false
 		if not _filter.allows_file(String(_flat_rows[row_index].get("path", "")), _flat_rows[row_index]):
 			return false
-	var signal_name: String = String(arrow.get("signal_name", ""))
-	if not _filter.allows_signal(signal_name, _signal_entry(signal_name)):
+	var signal_id: String = String(arrow["signal_id"])
+	if not _filter.allows_signal(signal_id, _signal_entry(signal_id)):
 		return false
 	return true
 
@@ -934,13 +934,13 @@ func _is_row_dimmed(path: String) -> bool:
 	return false
 
 
-func _is_hub_dimmed(signal_name: String) -> bool:
-	if _filter.has_query() and not _filter.matches_query(signal_name):
+func _is_hub_dimmed(signal_id: String) -> bool:
+	if _filter.has_query() and not _filter.matches_query(signal_id):
 		return true
-	if _selected_kind == "hub" and signal_name != _selected_key:
+	if _selected_kind == "hub" and signal_id != _selected_key:
 		return true
 	if _selected_kind == "row":
-		return not _signal_touches_file(signal_name, _selected_key)
+		return not _signal_touches_file(signal_id, _selected_key)
 	return false
 
 
@@ -951,7 +951,7 @@ func _is_edge_dimmed(arrow: Dictionary) -> bool:
 		if not _filter.matches_query(signal_name) and not _filter.matches_query(file_path):
 			return true
 	if _selected_kind == "hub":
-		return String(arrow.get("signal_name", "")) != _selected_key
+		return String(arrow["signal_id"]) != _selected_key
 	if _selected_kind == "row":
 		var file_path: String = _arrow_file(arrow)
 		return file_path != _selected_key
@@ -993,8 +993,8 @@ func _signal_touches_file(signal_name: String, path: String) -> bool:
 
 func _row_shares_signal_with_row(first_path: String, second_path: String) -> bool:
 	for signal_entry: Dictionary in _model.signals():
-		var name: String = String(signal_entry.get("name", ""))
-		if _signal_touches_file(name, first_path) and _signal_touches_file(name, second_path):
+		var id: String = String(signal_entry["id"])
+		if _signal_touches_file(id, first_path) and _signal_touches_file(id, second_path):
 			return true
 	return false
 

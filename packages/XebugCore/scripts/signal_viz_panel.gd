@@ -448,8 +448,9 @@ func _on_board_signal_selected(name: String) -> void:
 	_update_detail("hub", name)
 
 
-func _on_board_signal_activated(name: String) -> void:
-	signal_activated.emit(name)
+func _on_board_signal_activated(id: String) -> void:
+	var entry: Dictionary = _model.find_signal(id)
+	signal_activated.emit(String(entry.get("name", id)))
 
 
 func _on_canvas_selection_changed(kind: String, key: String) -> void:
@@ -477,8 +478,9 @@ func _on_canvas_file_activated(path: String) -> void:
 	file_activated.emit(path)
 
 
-func _on_canvas_signal_activated(name: String) -> void:
-	signal_activated.emit(name)
+func _on_canvas_signal_activated(id: String) -> void:
+	var entry: Dictionary = _model.find_signal(id)
+	signal_activated.emit(String(entry.get("name", id)))
 
 
 func _signals_touching_file(path: String) -> PackedStringArray:
@@ -486,9 +488,8 @@ func _signals_touching_file(path: String) -> PackedStringArray:
 	if _model == null:
 		return names
 	for signal_entry: Dictionary in _model.signals():
-		var name: String = String(signal_entry.get("name", ""))
 		if _signal_touches_file(signal_entry, path):
-			names.append(name)
+			names.append(String(signal_entry["id"]))
 	return names
 
 
@@ -580,7 +581,7 @@ func _hub_detail(name: String) -> String:
 	var emits: Array = entry.get("emits", [])
 	var broken: Array = entry.get("broken", [])
 	var lines: PackedStringArray = PackedStringArray()
-	lines.append("[b]%s[/b]" % _escape(name))
+	lines.append("[b]%s[/b]" % _escape(String(entry["name"])))
 	lines.append("State: %s" % _escape(String(entry.get("state", "healthy"))))
 	lines.append("Declarations: %d  Connections: %d  Emits: %d" % [
 		declarations.size(),

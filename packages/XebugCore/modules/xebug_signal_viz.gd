@@ -880,6 +880,15 @@ func _cmd_viz_focus(args: PackedStringArray) -> Dictionary:
 	_refresh_graph(false)
 	var target: String = args[0]
 	var kind: String = "row" if target.begins_with("res://") else "hub"
+	if kind == "hub" and not target.contains("@"):
+		var model: SignalVizModel = _scan_cache.get_snapshot()["model"]
+		var choices: PackedStringArray = []
+		for entry: Dictionary in model.signals():
+			if entry["name"] == target and entry["id"] != target:
+				choices.append(String(entry["id"]))
+		if choices.size() > 1:
+			return {"ok": false, "command": "signal.viz.focus",
+				"message": "Multiple declarations for %s. Choose %s." % [target, ", ".join(choices)]}
 	_graph_panel.focus_on(kind, target)
 	return {"ok": true, "command": "signal.viz.focus",
 		"message": "Focused %s %s." % [kind, target]}

@@ -9,10 +9,10 @@ class_name SignalVizBoard
 extends ScrollContainer
 
 
-## Emitted when a card is selected. [param name] is the signal name.
-signal signal_selected(name: String)
-## Emitted when a card is activated by a double-click.
-signal signal_activated(name: String)
+## Emitted when a card is selected with its signal ID.
+signal signal_selected(id: String)
+## Emitted when a card is activated by a double-click with its signal ID.
+signal signal_activated(id: String)
 
 const STATE_BROKEN: String = "broken"
 const STATE_ORPHANED: String = "orphaned"
@@ -105,7 +105,7 @@ func clear_related() -> void:
 	_refresh_all_cards()
 
 
-## Returns the selected signal name, or an empty string.
+## Returns the selected signal ID, or an empty string.
 func selected_signal() -> String:
 	return _selected_name
 
@@ -169,15 +169,15 @@ func _rebuild() -> void:
 
 	if _model != null:
 		for entry: Dictionary in _model.signals():
-			var name: String = String(entry.get("name", ""))
-			if name.is_empty():
+			var id: String = String(entry.get("id", ""))
+			if id.is_empty():
 				continue
 			var state: String = String(entry.get("state", STATE_HEALTHY))
 			if not _sections.has(state):
 				state = STATE_HEALTHY
 			var members: Array = _section_members[state] as Array
-			members.append(name)
-			_add_card(name, entry, state)
+			members.append(id)
+			_add_card(id, entry, state)
 
 	_build_empty_label()
 	_apply_filter()
@@ -228,12 +228,14 @@ func _clear_content() -> void:
 		child.free()
 
 
-func _add_card(name: String, entry: Dictionary, state: String) -> void:
+func _add_card(id: String, entry: Dictionary, state: String) -> void:
+	var name: String = String(entry["name"])
 	var card: PanelContainer = PanelContainer.new()
 	card.name = "Card_%s" % name.replace("/", "_").replace(":", "_")
 	card.custom_minimum_size = Vector2(CARD_MIN_WIDTH, 0.0)
 	card.mouse_filter = Control.MOUSE_FILTER_STOP
 	card.set_meta("signal_name", name)
+	card.set_meta("signal_id", id)
 	card.set_meta("state", state)
 	card.set_meta("selected", false)
 	card.set_meta("related", false)
@@ -271,17 +273,17 @@ func _add_card(name: String, entry: Dictionary, state: String) -> void:
 		targets_label.name = "Targets"
 		body.add_child(targets_label)
 
-	card.gui_input.connect(_on_card_gui_input.bind(name))
-	card.mouse_entered.connect(_on_card_mouse_entered.bind(name))
-	card.mouse_exited.connect(_on_card_mouse_exited.bind(name))
+	card.gui_input.connect(_on_card_gui_input.bind(id))
+	card.mouse_entered.connect(_on_card_mouse_entered.bind(id))
+	card.mouse_exited.connect(_on_card_mouse_exited.bind(id))
 
 	var section: Dictionary = _sections[state] as Dictionary
 	var flow: HFlowContainer = section.get("flow", null) as HFlowContainer
 	if flow != null:
 		flow.add_child(card)
 
-	_entries[name] = {"card": card, "entry": entry, "state": state}
-	_cards[name] = card
+	_entries[id] = {"card": card, "entry": entry, "state": state}
+	_cards[id] = card
 
 
 func _build_name_label(name: String, state: String) -> RichTextLabel:
@@ -443,27 +445,26 @@ func _apply_card_visual(name: String) -> void:
 	card.set_meta("selected", selected)
 	card.set_meta("related", related)
 	card.modulate = Color(
-		1.0, 1.0, 1.0, _card_alpha(name, entry, related, related_active)
+		1.0, 1.0, 1.0, _card_alpha(entry, related, related_active)
 	)
 
 
 func _card_alpha(
-	name: String,
 	entry: Dictionary,
 	related: bool,
 	related_active: bool
 ) -> float:
-	if _filter != null and not _entry_matches_query(name, entry):
+	if _filter != null and not _entry_matches_query(entry):
 		return SPOTLIGHT_ALPHA
 	if related_active and not related:
 		return UNRELATED_ALPHA
 	return 1.0
 
 
-func _entry_matches_query(name: String, entry: Dictionary) -> bool:
+func _entry_matches_query(entry: Dictionary) -> bool:
 	if _filter == null or not _filter.has_query():
 		return true
-	if _filter.matches_query(name):
+	if _filter.matches_query(String(entry["name"])):
 		return true
 	for key: String in ["declarations", "connections", "emits", "broken"]:
 		for item: Dictionary in entry.get(key, []):

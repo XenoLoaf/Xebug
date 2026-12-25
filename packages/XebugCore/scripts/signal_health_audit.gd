@@ -54,11 +54,14 @@ const BUILTIN_METHODS: Dictionary = {
 func audit(scan_data: Dictionary) -> Dictionary:
 	var report: Dictionary = _init_report(scan_data)
 
+	var paths_by_name: Dictionary = declaration_paths(scan_data)
 	var all_signals: Dictionary = {}
+	var connections_by_id: Dictionary = {}
+	var emits_by_id: Dictionary = {}
 	var functions_by_file: Dictionary = {}
 	var all_function_names: Dictionary = {}
-	var all_connections: Array[Dictionary] = []
-	var all_emits: Array[Dictionary] = []
+	var total_connections: int = 0
+	var total_emits: int = 0
 
 	for file_scan: Dictionary in scan_data.get("files", []):
 		var path: String = String(file_scan.get("path", ""))
@@ -76,9 +79,10 @@ func audit(scan_data: Dictionary) -> Dictionary:
 			var name: String = String(decl.get("name", ""))
 			if name.is_empty():
 				continue
-			if not all_signals.has(name):
-				all_signals[name] = {"declarations": [], "connections": [], "emits": []}
-			all_signals[name]["declarations"].append({
+			var id: String = signal_id(name, path, paths_by_name)
+			if not all_signals.has(id):
+				all_signals[id] = {"name": name, "declarations": []}
+			all_signals[id]["declarations"].append({
 				"file": path,
 				"line": int(decl.get("line", 0)),
 				"params": String(decl.get("params", ""))
@@ -87,24 +91,35 @@ func audit(scan_data: Dictionary) -> Dictionary:
 		for conn: Dictionary in file_scan.get("connections", []):
 			var decorated_conn: Dictionary = conn.duplicate(true)
 			decorated_conn["_file"] = path
-			all_connections.append(decorated_conn)
+			total_connections += 1
+			var id: String = signal_id(String(conn.get("signal_name", "")), path, paths_by_name,
+				bool(conn.get("external_source", false)))
+			if not connections_by_id.has(id):
+				connections_by_id[id] = []
+			connections_by_id[id].append(decorated_conn)
 
 		for emit: Dictionary in file_scan.get("emits", []):
 			var decorated_emit: Dictionary = emit.duplicate(true)
 			decorated_emit["_file"] = path
-			all_emits.append(decorated_emit)
+			total_emits += 1
+			var id: String = signal_id(String(emit.get("signal_name", "")), path, paths_by_name,
+				bool(emit.get("external_source", false)))
+			if not emits_by_id.has(id):
+				emits_by_id[id] = []
+			emits_by_id[id].append(decorated_emit)
 
 	report["summary"]["total_signals"] = all_signals.size()
-	report["summary"]["total_connections"] = all_connections.size()
-	report["summary"]["total_emits"] = all_emits.size()
+	report["summary"]["total_connections"] = total_connections
+	report["summary"]["total_emits"] = total_emits
 
-	var signal_names: Array = all_signals.keys()
-	signal_names.sort()
+	var ids: Array = all_signals.keys()
+	ids.sort()
 
-	for sig_name: String in signal_names:
-		var sig_data: Dictionary = all_signals[sig_name]
-		var in_connects: Array = _filter_by_signal(all_connections, sig_name)
-		var in_emits: Array = _filter_by_signal(all_emits, sig_name)
+	for id: String in ids:
+		var sig_data: Dictionary = all_signals[id]
+		var sig_name: String = sig_data["name"]
+		var in_connects: Array = connections_by_id.get(id, [])
+		var in_emits: Array = emits_by_id.get(id, [])
 
 		var broken_items: Array[Dictionary] = _find_broken_connections(
 			in_connects, functions_by_file, all_function_names
@@ -112,11 +127,13 @@ func audit(scan_data: Dictionary) -> Dictionary:
 		var has_any_broken: bool = not broken_items.is_empty()
 
 		for broken_item: Dictionary in broken_items:
+			broken_item["signal_id"] = id
 			report["broken"].append(broken_item)
 
 		if has_any_broken:
 			report["broken"].append({
 				"signal_name": sig_name,
+				"signal_id": id,
 				"declared_in": sig_data["declarations"],
 				"broken_connections": true
 			})
@@ -125,12 +142,14 @@ func audit(scan_data: Dictionary) -> Dictionary:
 		if is_orphaned:
 			report["orphaned"].append({
 				"signal_name": sig_name,
+				"signal_id": id,
 				"declared_in": sig_data["declarations"],
 				"reason": "Declared but never connected or emitted."
 			})
 		elif not has_any_broken:
 			report["healthy"].append({
 				"signal_name": sig_name,
+				"signal_id": id,
 				"declared_in": sig_data["declarations"],
 				"connection_count": in_connects.size(),
 				"emit_count": in_emits.size()
@@ -142,6 +161,29 @@ func audit(scan_data: Dictionary) -> Dictionary:
 	report["summary"]["total_broken"] = report["broken"].size()
 
 	return report
+
+
+## Indexes the declaring script paths for each scanned signal name.
+static func declaration_paths(scan_data: Dictionary) -> Dictionary:
+	var paths_by_name: Dictionary = {}
+	for file: Dictionary in scan_data.get("files", []):
+		var path: String = String(file.get("path", ""))
+		for declaration: Dictionary in file.get("declared", []):
+			var name: String = String(declaration.get("name", declaration.get("signal_name", "")))
+			if not paths_by_name.has(name):
+				paths_by_name[name] = {}
+			paths_by_name[name][path] = true
+	return paths_by_name
+
+
+## Unique names retain their existing key. For shared names, a local reference
+## resolves to its declaring script. Other references keep an unqualified key
+## because the scanner cannot identify which declaration owns them.
+static func signal_id(name: String, path: String, paths_by_name: Dictionary, external: bool = false) -> String:
+	var paths: Dictionary = paths_by_name.get(name, {})
+	if paths.size() > 1 and paths.has(path) and not external:
+		return "%s@%s" % [name, path]
+	return name
 
 
 ## Returns only orphaned signals from scan data.
@@ -209,14 +251,6 @@ func _init_report(scan_data: Dictionary) -> Dictionary:
 			"files_scanned": int(scan_data.get("scan_count", 0))
 		}
 	}
-
-
-func _filter_by_signal(items: Array, signal_name: String) -> Array:
-	var result: Array = []
-	for item: Dictionary in items:
-		if String(item.get("signal_name", "")) == signal_name:
-			result.append(item)
-	return result
 
 
 func _find_broken_connections(

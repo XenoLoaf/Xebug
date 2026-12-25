@@ -129,7 +129,7 @@ func hit_test(world_pos: Vector2) -> Dictionary:
 			return {
 				"kind": "hub",
 				"index": i,
-				"key": String(_hubs[i].get("signal_name", ""))
+				"key": String(_hubs[i].get("signal_id", ""))
 			}
 
 	return {"kind": "none", "index": -1, "key": ""}
@@ -415,7 +415,7 @@ func _build_hubs(model: RefCounted) -> void:
 	if not (raw is Array):
 		return
 
-	var by_name: Dictionary = {}
+	var by_id: Dictionary = {}
 	for item: Variant in raw as Array:
 		if not (item is Dictionary):
 			continue
@@ -426,50 +426,62 @@ func _build_hubs(model: RefCounted) -> void:
 		if name.is_empty():
 			continue
 
+		var id: String = String(entry.get("id", name))
+		var label: String = name
+		if id != name:
+			var declarations: Array = entry.get("declarations", [])
+			if not declarations.is_empty():
+				label = "%s (%s)" % [name, String(declarations[0]["file"]).get_file()]
 		var state: String = String(entry.get("state", "healthy"))
 		var rank: int = _state_rank(state)
-		if by_name.has(name):
-			var existing: Dictionary = by_name[name]
+		if by_id.has(id):
+			var existing: Dictionary = by_id[id]
 			if rank < int(existing.get("rank", STATE_RANK_HEALTHY)):
 				existing["rank"] = rank
 				existing["state"] = state
 		else:
-			by_name[name] = {
+			by_id[id] = {
 				"name": name,
+				"id": id,
+				"label": label,
 				"state": state,
 				"rank": rank,
 				"builtin": bool(entry.get("builtin", false))
 			}
 
 	var items: Array = []
-	for key: Variant in by_name:
-		items.append(by_name[key])
+	for key: Variant in by_id:
+		items.append(by_id[key])
 	items.sort_custom(_sort_hubs)
 
 	var max_width: float = 0.0
 	for item: Variant in items:
-		max_width = maxf(max_width, _hub_width(String((item as Dictionary).get("name", ""))))
+		max_width = maxf(max_width, _hub_width(String((item as Dictionary).get("label", ""))))
 	var column_pitch: float = max_width + HUB_COLUMN_GAP
 	var column_start: float = _tree_width + GUTTER
 
 	for i: int in range(items.size()):
 		var entry: Dictionary = items[i] as Dictionary
 		var name: String = String(entry.get("name", ""))
+		var id: String = String(entry["id"])
+		var label: String = String(entry["label"])
 		var column: int = i % HUB_COLUMNS
 		var index_row: int = int(floor(float(i) / float(HUB_COLUMNS)))
 		var x: float = column_start + float(column) * column_pitch
 		var y: float = TREE_MARGIN.y + float(index_row) * (HUB_HEIGHT + HUB_VERTICAL_GAP)
-		var rect: Rect2 = Rect2(Vector2(x, y), Vector2(_hub_width(name), HUB_HEIGHT))
+		var rect: Rect2 = Rect2(Vector2(x, y), Vector2(_hub_width(label), HUB_HEIGHT))
 
 		_hubs.append({
+			"signal_id": id,
 			"signal_name": name,
+			"label": label,
 			"state": String(entry.get("state", "healthy")),
 			"builtin": bool(entry.get("builtin", false)),
 			"column": column,
 			"row": index_row,
 			"rect": rect
 		})
-		_hub_index_by_signal[name] = i
+		_hub_index_by_signal[id] = i
 
 
 func _sort_hubs(a: Dictionary, b: Dictionary) -> bool:
@@ -477,7 +489,7 @@ func _sort_hubs(a: Dictionary, b: Dictionary) -> bool:
 	var rank_b: int = int(b.get("rank", STATE_RANK_HEALTHY))
 	if rank_a != rank_b:
 		return rank_a < rank_b
-	return String(a.get("name", "")) < String(b.get("name", ""))
+	return String(a["id"]) < String(b["id"])
 
 
 func _state_rank(state: String) -> int:
@@ -514,7 +526,8 @@ func _build_arrows(model: RefCounted) -> void:
 
 		var signal_name: String = String(edge.get("signal_name", ""))
 		var file_path: String = String(edge.get("file", ""))
-		var hub_index: int = hub_index_for_signal(signal_name)
+		var signal_id: String = String(edge.get("signal_id", signal_name))
+		var hub_index: int = hub_index_for_signal(signal_id)
 		var row_index: int = row_index_for_path(file_path)
 		if hub_index < 0 or row_index < 0:
 			continue
@@ -530,7 +543,7 @@ func _build_arrows(model: RefCounted) -> void:
 			to_index = row_index
 
 		var key: String = "%s|%s|%s|%d|%s|%d" % [
-			kind, signal_name, from_kind, from_index, to_kind, to_index
+			kind, signal_id, from_kind, from_index, to_kind, to_index
 		]
 		if seen.has(key):
 			continue
@@ -538,6 +551,7 @@ func _build_arrows(model: RefCounted) -> void:
 
 		_arrows.append({
 			"kind": kind,
+			"signal_id": signal_id,
 			"signal_name": signal_name,
 			"from_kind": from_kind,
 			"from_index": from_index,

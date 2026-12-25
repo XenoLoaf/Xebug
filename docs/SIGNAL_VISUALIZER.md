@@ -43,6 +43,13 @@ static analysis view:
   text declares, connects, or emits the signal. Missing targets are reported as
   broken based on static resolution.
 
+When multiple scripts declare the same signal name, each declaration gets its
+own card and graph hub. Local connections and emissions count toward the
+declaration in that script. If static scanning cannot resolve a cross-file
+reference to one of the declarations, the visualizer shows the reference
+without assigning it to a declaration. Use `signal.viz.focus` with a qualified
+ID such as `changed@res://actors/player.gd` to focus a specific declaration.
+
 For runtime signal state, use `signal.watch` / `signal.watching`, which observe
 live emissions on a scene-tree node.
 

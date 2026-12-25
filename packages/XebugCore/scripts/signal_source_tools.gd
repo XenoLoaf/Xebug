@@ -137,11 +137,14 @@ func find_emits(stripped_source: String) -> Array[Dictionary]:
 		var signal_name: String = match.get_string("signal_name")
 		if signal_name.is_empty():
 			continue
-		result.append({
+		var entry: Dictionary = {
 			"signal_name": signal_name,
 			"line": _line_from_index(starts, match.get_start()),
 			"is_emit_signal": false
-		})
+		}
+		if _has_external_source(scan_source, match.get_start()):
+			entry["external_source"] = true
+		result.append(entry)
 
 	matches = _emit_signal_re.search_all(scan_source)
 	for match: RegExMatch in matches:
@@ -152,11 +155,14 @@ func find_emits(stripped_source: String) -> Array[Dictionary]:
 			signal_name = match.get_string("signal_str")
 		if signal_name.is_empty():
 			continue
-		result.append({
+		var entry: Dictionary = {
 			"signal_name": signal_name,
 			"line": _line_from_index(starts, match.get_start()),
 			"is_emit_signal": true
-		})
+		}
+		if _has_external_source(scan_source, match.get_start()):
+			entry["external_source"] = true
+		result.append(entry)
 
 	return result
 
@@ -180,7 +186,7 @@ func find_connections(stripped_source: String) -> Array[Dictionary]:
 		var signal_name: String = match.get_string("signal_name")
 		if signal_name.is_empty():
 			continue
-		_append_connection(result, signal_name, match, starts)
+		_append_connection(result, signal_name, match, starts, scan_source)
 
 	matches = _string_connect_re.search_all(scan_source)
 	for match: RegExMatch in matches:
@@ -189,7 +195,7 @@ func find_connections(stripped_source: String) -> Array[Dictionary]:
 		var signal_name: String = match.get_string("signal_str")
 		if signal_name.is_empty():
 			continue
-		_append_connection(result, signal_name, match, starts)
+		_append_connection(result, signal_name, match, starts, scan_source)
 
 	return result
 
@@ -400,7 +406,32 @@ func _prepare_code(source: String) -> Dictionary:
 	}
 
 
-func _append_connection(result: Array[Dictionary], signal_name: String, match: RegExMatch, starts: PackedInt32Array) -> void:
+## Finds an explicit source qualifier before a signal or legacy call.
+## An unqualified reference and a direct self qualifier are local.
+func _has_external_source(source: String, start: int) -> bool:
+	var index: int = start - 1
+	while index >= 0 and source[index] in [" ", "\t"]:
+		index -= 1
+	if index < 0 or source[index] != ".":
+		return false
+
+	index -= 1
+	while index >= 0 and source[index] in [" ", "\t"]:
+		index -= 1
+	var end: int = index + 1
+	while index >= 0 and _is_identifier_char(source[index]):
+		index -= 1
+	if source.substr(index + 1, end - index - 1) != "self":
+		return true
+	while index >= 0 and source[index] in [" ", "\t"]:
+		index -= 1
+	return index >= 0 and source[index] == "."
+
+
+func _append_connection(
+	result: Array[Dictionary], signal_name: String, match: RegExMatch,
+	starts: PackedInt32Array, source: String
+) -> void:
 	var target: String = ""
 	var receiver: String = ""
 	var is_callable: bool = false
@@ -426,6 +457,8 @@ func _append_connection(result: Array[Dictionary], signal_name: String, match: R
 		"target_method": target if not target.is_empty() else "?",
 		"line": _line_from_index(starts, match.get_start())
 	}
+	if _has_external_source(source, match.get_start()):
+		entry["external_source"] = true
 	if not receiver.is_empty():
 		entry["receiver"] = receiver
 	if is_callable:

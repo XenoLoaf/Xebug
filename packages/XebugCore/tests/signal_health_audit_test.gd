@@ -202,3 +202,32 @@ func test_output_shape_and_determinism() -> Dictionary:
 	if JSON.stringify(first) != JSON.stringify(second):
 		return {"ok": false, "message": "audit output is not deterministic"}
 	return {"ok": true, "message": "report shape stable and deterministic"}
+
+
+func test_shared_name_keeps_external_references_separate() -> Dictionary:
+	var scanner: SignalSourceTools = SignalSourceTools.new()
+	var scan: Dictionary = {"files": [
+		{
+			"path": "res://a.gd",
+			"declared": [{"name": "changed"}],
+			"functions": [{"name": "_on_changed"}],
+			"connections": scanner.find_connections("self.changed.connect(_on_changed)")
+		},
+		{
+			"path": "res://b.gd",
+			"declared": [{"name": "changed"}],
+			"connections": scanner.find_connections("other.changed.connect(_on_changed)"),
+			"emits": scanner.find_emits("other.changed.emit()")
+		}
+	]}
+	var report: Dictionary = _audit().audit(scan)
+	if report["summary"]["total_healthy"] != 1 or report["summary"]["total_orphaned"] != 1:
+		return {"ok": false, "message": "Shared-name declarations did not get separate states."}
+	if report["healthy"][0]["declared_in"][0]["file"] != "res://a.gd":
+		return {"ok": false, "message": "The self-qualified connection went to the wrong file."}
+	var model: SignalVizModel = SignalVizModel.from_scan(scan, report)
+	var unresolved: Dictionary = model.find_signal("changed")
+	if (unresolved.get("connections", []) as Array).size() != 1 \
+			or (unresolved.get("emits", []) as Array).size() != 1:
+		return {"ok": false, "message": "External references were lost or assigned to a declaration."}
+	return {"ok": true, "message": "Self and external references are distinguished."}

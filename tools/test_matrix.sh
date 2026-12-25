@@ -4,6 +4,7 @@
 # Matrix:
 #   textkit-m0        - TextKit model/tokenizer suite (no Xebug)
 #   textkit           - assembled TextKit-only artifact + its runner
+#   signal-viz-demo   - same-name signal regression in the assembled addon
 #   xebug             - assembled Xebug artifact
 #   xebug-no-textkit  - Xebug with TextKit removed
 #   duplicate-textkit - negative: two TextKit copies must be rejected
@@ -125,6 +126,37 @@ make_duplicate_textkit_project() {
 	cp -r "$DIST/xebug/addons/." "$proj/addons/"
 	echo "$proj"
 }
+
+run_signal_viz_demo() {
+	local name="signal-viz-demo"
+	local scene="res://harness/signal_viz_demo/demo.tscn"
+	local proj
+	proj="$(make_project "$name" "$scene")"
+
+	local log_dir="$DIST/test-logs"
+	local import_log="$log_dir/$name-import.log"
+	local test_log="$log_dir/$name-test.log"
+	mkdir -p "$proj/harness" "$log_dir"
+	cp -r "$ROOT/harness/signal_viz_demo" "$proj/harness/"
+
+	if ! timeout 180 godot --headless --editor --path "$proj" --quit > "$import_log" 2>&1 \
+		|| grep -qE 'SCRIPT ERROR|Parse Error|Compile Error' "$import_log"; then
+		echo "== $name import failed =="
+		tail -n 40 "$import_log"
+		return 1
+	fi
+
+	if ! timeout 180 godot --headless --path "$proj" --quit-after 120 "$scene" -- --check > "$test_log" 2>&1 \
+		|| grep -qE 'SCRIPT ERROR|Parse Error|Compile Error|ERROR: Failed to load script' "$test_log" \
+		|| ! grep -qw 'SIGNAL_VIZ_DEMO_OK' "$test_log"; then
+		echo "== $name check failed =="
+		tail -n 40 "$test_log"
+		return 1
+	fi
+	echo "== $name: passed =="
+}
+
+run_signal_viz_demo
 
 PROJ_XEBUG="$(make_project xebug "res://addons/xebug/tests/test_runner.tscn")"
 run_suite xebug "$PROJ_XEBUG"

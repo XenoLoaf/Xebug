@@ -94,9 +94,10 @@ func find_file(path: String) -> Dictionary:
 	return _file_index.get(path, {}) as Dictionary
 
 
-## Returns the signal entry for [param name], or an empty dictionary.
-func find_signal(name: String) -> Dictionary:
-	return _signal_index.get(name, {}) as Dictionary
+## Returns the entry for [param id], or an empty dictionary. Unambiguous
+## signals use their name as the ID.
+func find_signal(id: String) -> Dictionary:
+	return _signal_index.get(id, {}) as Dictionary
 
 
 ## Returns all signal names in deterministic order.
@@ -163,6 +164,7 @@ func generation() -> int:
 
 
 func _build(scan: Dictionary, report: Dictionary) -> void:
+	var paths_by_name: Dictionary = SignalHealthAudit.declaration_paths(scan)
 	var signal_map: Dictionary = {}
 	var edge_keys: Dictionary = {}
 	var broken_names: Dictionary = {}
@@ -185,17 +187,20 @@ func _build(scan: Dictionary, report: Dictionary) -> void:
 
 		for decl: Dictionary in file_entry.get("declared", []):
 			var decl_name: String = String(decl.get("signal_name", ""))
-			var signal_entry: Dictionary = _ensure_signal(signal_map, decl_name)
+			var id: String = SignalHealthAudit.signal_id(decl_name, path, paths_by_name)
+			var signal_entry: Dictionary = _ensure_signal(signal_map, id, decl_name)
 			_append_unique(signal_entry["declarations"], {
 				"file": path,
 				"line": int(decl.get("line", 0)),
 				"params": String(decl.get("params", ""))
 			}, "file")
-			_append_edge(edge_keys, EDGE_DECLARED, decl_name, path, int(decl.get("line", 0)), "")
+			_append_edge(edge_keys, EDGE_DECLARED, id, decl_name, path, int(decl.get("line", 0)), "")
 
 		for conn: Dictionary in file_entry.get("connections", []):
 			var conn_name: String = String(conn.get("signal_name", ""))
-			var signal_entry: Dictionary = _ensure_signal(signal_map, conn_name)
+			var id: String = SignalHealthAudit.signal_id(conn_name, path, paths_by_name,
+				bool(conn.get("external_source", false)))
+			var signal_entry: Dictionary = _ensure_signal(signal_map, id, conn_name)
 			var conn_file: String = String(conn.get("file", path))
 			if conn_file.is_empty():
 				conn_file = path
@@ -207,6 +212,7 @@ func _build(scan: Dictionary, report: Dictionary) -> void:
 			_append_edge(
 				edge_keys,
 				EDGE_CONNECTED,
+				id,
 				conn_name,
 				conn_file,
 				int(conn.get("line", 0)),
@@ -215,20 +221,20 @@ func _build(scan: Dictionary, report: Dictionary) -> void:
 
 		for emit: Dictionary in file_entry.get("emits", []):
 			var emit_name: String = String(emit.get("signal_name", ""))
-			var signal_entry: Dictionary = _ensure_signal(signal_map, emit_name)
+			var id: String = SignalHealthAudit.signal_id(emit_name, path, paths_by_name,
+				bool(emit.get("external_source", false)))
+			var signal_entry: Dictionary = _ensure_signal(signal_map, id, emit_name)
 			signal_entry["emits"].append({
 				"file": path,
 				"line": int(emit.get("line", 0)),
 				"is_emit_signal": bool(emit.get("is_emit_signal", false))
 			})
-			_append_edge(edge_keys, EDGE_EMITTED, emit_name, path, int(emit.get("line", 0)), "")
+			_append_edge(edge_keys, EDGE_EMITTED, id, emit_name, path, int(emit.get("line", 0)), "")
 
 	_normalize_report(report, signal_map, broken_names, marker_names)
 
-	for signal_name: String in marker_names:
-		if not signal_map.has(signal_name):
-			continue
-		var signal_entry: Dictionary = signal_map[signal_name]
+	for id: String in marker_names:
+		var signal_entry: Dictionary = signal_map[id]
 		if (signal_entry["broken"] as Array).is_empty():
 			var file_path: String = ""
 			var line: int = 0
@@ -243,26 +249,24 @@ func _build(scan: Dictionary, report: Dictionary) -> void:
 				"reason": "Broken connections detected."
 			})
 
-	var sorted_names: Array[String] = []
-	for signal_name: String in signal_map:
-		sorted_names.append(signal_name)
-	sorted_names.sort()
+	var sorted_signals: Array = signal_map.values()
+	sorted_signals.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+		if a["name"] == b["name"]:
+			return a["id"] < b["id"]
+		return a["name"] < b["name"]
+	)
 
-	for signal_name: String in sorted_names:
-		var signal_entry: Dictionary = signal_map[signal_name]
-		_finalize_signal(signal_entry, signal_name, broken_names)
-
-	for signal_name: String in sorted_names:
-		_signals.append(signal_map[signal_name])
-		_signal_index[signal_name] = signal_map[signal_name]
-
-	for signal_name: String in sorted_names:
-		var signal_entry: Dictionary = signal_map[signal_name]
+	for signal_entry: Dictionary in sorted_signals:
+		var id: String = signal_entry["id"]
+		_finalize_signal(signal_entry, broken_names.has(id))
+		_signals.append(signal_entry)
+		_signal_index[id] = signal_entry
 		for broken: Dictionary in signal_entry.get("broken", []):
 			_append_edge(
 				edge_keys,
 				EDGE_BROKEN,
-				signal_name,
+				id,
+				String(signal_entry["name"]),
 				String(broken.get("file", "")),
 				int(broken.get("line", 0)),
 				String(broken.get("target_method", ""))
@@ -305,17 +309,22 @@ func _normalize_file(raw_file: Dictionary, path: String) -> Dictionary:
 		}
 		if conn.has("source"):
 			conn_entry["source"] = String(conn.get("source", ""))
+		if conn.get("external_source", false):
+			conn_entry["external_source"] = true
 		file_entry["connections"].append(conn_entry)
 
 	for emit: Dictionary in raw_file.get("emits", []):
 		var emit_name: String = String(emit.get("signal_name", ""))
 		if emit_name.is_empty():
 			continue
-		file_entry["emits"].append({
+		var emit_entry: Dictionary = {
 			"signal_name": emit_name,
 			"line": int(emit.get("line", 0)),
 			"is_emit_signal": bool(emit.get("is_emit_signal", false))
-		})
+		}
+		if emit.get("external_source", false):
+			emit_entry["external_source"] = true
+		file_entry["emits"].append(emit_entry)
 
 	for func_def: Dictionary in raw_file.get("functions", []):
 		var func_name: String = String(func_def.get("name", ""))
@@ -348,10 +357,11 @@ func _normalize_report(
 		var signal_name: String = String(entry.get("signal_name", ""))
 		if signal_name.is_empty():
 			continue
-		var signal_entry: Dictionary = _ensure_signal(signal_map, signal_name)
+		var id: String = String(entry.get("signal_id", signal_name))
+		var signal_entry: Dictionary = _ensure_signal(signal_map, id, signal_name)
 		var is_marker: bool = bool(entry.get("broken_connections", false))
 		if not is_marker and entry.has("file") and entry.has("line"):
-			broken_names[signal_name] = true
+			broken_names[id] = true
 			signal_entry["broken"].append({
 				"file": String(entry.get("file", "")),
 				"line": int(entry.get("line", 0)),
@@ -359,8 +369,8 @@ func _normalize_report(
 				"reason": String(entry.get("reason", "Broken connection."))
 			})
 			continue
-		broken_names[signal_name] = true
-		marker_names[signal_name] = true
+		broken_names[id] = true
+		marker_names[id] = true
 		_add_declarations(signal_entry, entry)
 
 
@@ -373,11 +383,12 @@ func _consume_report_entry(
 	var signal_name: String = String(entry.get("signal_name", ""))
 	if signal_name.is_empty():
 		return
-	var signal_entry: Dictionary = _ensure_signal(signal_map, signal_name)
+	var id: String = String(entry.get("signal_id", signal_name))
+	var signal_entry: Dictionary = _ensure_signal(signal_map, id, signal_name)
 	_add_declarations(signal_entry, entry)
 	if bool(entry.get("broken_connections", false)):
-		broken_names[signal_name] = true
-		marker_names[signal_name] = true
+		broken_names[id] = true
+		marker_names[id] = true
 
 
 func _add_declarations(signal_entry: Dictionary, entry: Dictionary) -> void:
@@ -393,10 +404,11 @@ func _add_declarations(signal_entry: Dictionary, entry: Dictionary) -> void:
 		_append_unique(signal_entry["declarations"], declaration, "file")
 
 
-func _ensure_signal(signal_map: Dictionary, signal_name: String) -> Dictionary:
-	if signal_map.has(signal_name):
-		return signal_map[signal_name]
+func _ensure_signal(signal_map: Dictionary, id: String, signal_name: String) -> Dictionary:
+	if signal_map.has(id):
+		return signal_map[id]
 	var signal_entry: Dictionary = {
+		"id": id,
 		"name": signal_name,
 		"declarations": [],
 		"connections": [],
@@ -406,18 +418,17 @@ func _ensure_signal(signal_map: Dictionary, signal_name: String) -> Dictionary:
 		"builtin": false,
 		"confidence": CONFIDENCE_LOW
 	}
-	signal_map[signal_name] = signal_entry
+	signal_map[id] = signal_entry
 	return signal_entry
 
 
-func _finalize_signal(signal_entry: Dictionary, signal_name: String, broken_names: Dictionary) -> void:
+func _finalize_signal(signal_entry: Dictionary, is_marked_broken: bool) -> void:
 	var declarations: Array = signal_entry["declarations"]
 	var connections: Array = signal_entry["connections"]
 	var emits: Array = signal_entry["emits"]
 	var broken: Array = signal_entry["broken"]
 
-	var has_broken: bool = broken_names.has(signal_name) or not broken.is_empty()
-	if has_broken:
+	if is_marked_broken or not broken.is_empty():
 		signal_entry["state"] = STATE_BROKEN
 	elif connections.is_empty() and emits.is_empty():
 		signal_entry["state"] = STATE_ORPHANED
@@ -426,7 +437,7 @@ func _finalize_signal(signal_entry: Dictionary, signal_name: String, broken_name
 
 	var has_declaration: bool = not declarations.is_empty()
 	var appears_in_graph: bool = not connections.is_empty() or not emits.is_empty()
-	signal_entry["builtin"] = not has_declaration and BUILTIN_HINTS.has(signal_name) and appears_in_graph
+	signal_entry["builtin"] = not has_declaration and BUILTIN_HINTS.has(signal_entry["name"]) and appears_in_graph
 	signal_entry["confidence"] = CONFIDENCE_HIGH if has_declaration else CONFIDENCE_LOW
 
 
@@ -450,17 +461,19 @@ func _append_unique(target: Array, value: Dictionary, key_field: String) -> void
 func _append_edge(
 	edge_keys: Dictionary,
 	kind: String,
+	id: String,
 	signal_name: String,
 	file_path: String,
 	line: int,
 	target_method: String
 ) -> void:
-	var key: String = "%s|%s|%s|%d|%s" % [kind, signal_name, file_path, line, target_method]
+	var key: String = "%s|%s|%s|%d|%s" % [kind, id, file_path, line, target_method]
 	if edge_keys.has(key):
 		return
 	edge_keys[key] = true
 	_edges.append({
 		"kind": kind,
+		"signal_id": id,
 		"signal_name": signal_name,
 		"file": file_path,
 		"line": line,
