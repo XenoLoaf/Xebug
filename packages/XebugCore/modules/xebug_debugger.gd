@@ -663,10 +663,12 @@ func _cmd_debug_run_to(args: PackedStringArray) -> Dictionary:
 		return _err("debug.run_to", "Usage: debug.run_to <source> <line>")
 	if not _engine_active():
 		return _err("debug.run_to", "No active engine debugger. The editor must attach before run-to-line.")
+	if not EngineDebugger.has_method("set_breakpoint_temporary"):
+		return _err("debug.run_to", "Temporary breakpoints require an engine-aware build.")
 	var source: String = args[0]
 	var line: int = int(args[1])
 	EngineDebugger.insert_breakpoint(line, source)
-	EngineDebugger.set_breakpoint_temporary(line, source, true)
+	Engine.get_singleton("EngineDebugger").call("set_breakpoint_temporary", line, source, true)
 	EngineDebugger.set_lines_left(-1)
 	EngineDebugger.set_depth(-1)
 	var queued: bool = _request_engine_action("continue")
@@ -683,10 +685,10 @@ func _cmd_debug_stack(_args: PackedStringArray) -> Dictionary:
 		return _err("debug.stack", "Paused-frame inspection requires an engine-aware build.")
 	if not _engine_active():
 		return _err("debug.stack", "No active engine debugger.")
-	var frames: Array = EngineDebugger.get_stack_frames()
+	var frames: Array = Engine.get_singleton("EngineDebugger").call("get_stack_frames")
 	var paused_index: int = -1
 	if EngineDebugger.has_method("get_paused_frame_index"):
-		paused_index = int(EngineDebugger.get_paused_frame_index())
+		paused_index = int(Engine.get_singleton("EngineDebugger").call("get_paused_frame_index"))
 	var lines: PackedStringArray = PackedStringArray()
 	for frame: Dictionary in frames:
 		var frame_index: int = int(frame.get("index", 0))
@@ -721,11 +723,11 @@ func _frame_vars(p_command: String, p_args: PackedStringArray, p_kind: int) -> D
 	var entries: Array
 	match p_kind:
 		1:
-			entries = EngineDebugger.get_frame_members(frame)
+			entries = Engine.get_singleton("EngineDebugger").call("get_frame_members", frame)
 		2:
-			entries = EngineDebugger.get_frame_globals(frame)
+			entries = Engine.get_singleton("EngineDebugger").call("get_frame_globals", frame)
 		_:
-			entries = EngineDebugger.get_frame_locals(frame)
+			entries = Engine.get_singleton("EngineDebugger").call("get_frame_locals", frame)
 	var lines: PackedStringArray = PackedStringArray()
 	for entry: Dictionary in entries:
 		lines.append("  %s = %s" % [String(entry.get("name", "?")), str(entry.get("value", null))])
@@ -740,13 +742,13 @@ func _cmd_debug_eval_frame(args: PackedStringArray) -> Dictionary:
 	if not _engine_active():
 		return _err("debug.eval_frame", "No active engine debugger.")
 	var frame: int = int(args[1]) if args.size() > 1 else _default_paused_frame()
-	var text: String = EngineDebugger.evaluate_in_frame(frame, args[0])
+	var text: String = Engine.get_singleton("EngineDebugger").call("evaluate_in_frame", frame, args[0])
 	return {"ok": true, "command": "debug.eval_frame", "message": text}
 
 
 func _default_paused_frame() -> int:
 	if EngineDebugger.has_method("get_paused_frame_index"):
-		return int(EngineDebugger.get_paused_frame_index())
+		return int(Engine.get_singleton("EngineDebugger").call("get_paused_frame_index"))
 	return 0
 
 
@@ -766,7 +768,7 @@ func _cmd_debug_watch_add(args: PackedStringArray) -> Dictionary:
 	var blocked: String = _blocked_expression_token(expression)
 	if not blocked.is_empty() and not unsafe:
 		return _err("debug.watch.add", "Expression contains a blocked identifier '%s'. Add --unsafe to allow it." % blocked)
-	var watch_id: int = int(EngineDebugger.add_watch(expression, log_only))
+	var watch_id: int = int(Engine.get_singleton("EngineDebugger").call("add_watch", expression, log_only))
 	if watch_id < 0:
 		return _err("debug.watch.add", "Native watch limit reached (%d)." % MAX_NATIVE_WATCHES)
 	return {
@@ -781,7 +783,7 @@ func _cmd_debug_watch_add(args: PackedStringArray) -> Dictionary:
 func _cmd_debug_watch_list(_args: PackedStringArray) -> Dictionary:
 	if not _native_debug_supported():
 		return _err("debug.watch.list", "Native watchpoints require an engine-aware build.")
-	var watches: Array = EngineDebugger.list_watches()
+	var watches: Array = Engine.get_singleton("EngineDebugger").call("list_watches")
 	var lines: PackedStringArray = PackedStringArray()
 	for watch: Dictionary in watches:
 		lines.append("  #%d %s = %s (%s)" % [
@@ -797,7 +799,7 @@ func _cmd_debug_watch_remove(args: PackedStringArray) -> Dictionary:
 		return _err("debug.watch.remove", "Usage: debug.watch.remove <id>")
 	if not _native_debug_supported():
 		return _err("debug.watch.remove", "Native watchpoints require an engine-aware build.")
-	var removed: bool = bool(EngineDebugger.remove_watch(int(args[0])))
+	var removed: bool = bool(Engine.get_singleton("EngineDebugger").call("remove_watch", int(args[0])))
 	var message: String = ""
 	if removed:
 		message = "Removed native watch #%s." % args[0]
@@ -809,7 +811,7 @@ func _cmd_debug_watch_remove(args: PackedStringArray) -> Dictionary:
 func _cmd_debug_watch_clear(_args: PackedStringArray) -> Dictionary:
 	if not _native_debug_supported():
 		return _err("debug.watch.clear", "Native watchpoints require an engine-aware build.")
-	EngineDebugger.clear_watches()
+	Engine.get_singleton("EngineDebugger").call("clear_watches")
 	return {"ok": true, "command": "debug.watch.clear", "message": "Cleared native watchpoints."}
 
 
@@ -921,12 +923,12 @@ func _apply_breakpoint(bp: XebugBreakpoint) -> bool:
 	if not bp.enabled or not _engine_active():
 		return false
 	EngineDebugger.insert_breakpoint(bp.line, bp.source)
-	if not bp.condition.is_empty():
-		EngineDebugger.set_breakpoint_condition(bp.line, bp.source, bp.condition)
-	if bp.hit_target > 0:
-		EngineDebugger.set_breakpoint_hit_target(bp.line, bp.source, bp.hit_target)
-	if not bp.log_message.is_empty():
-		EngineDebugger.set_breakpoint_log(bp.line, bp.source, bp.log_message)
+	if not bp.condition.is_empty() and EngineDebugger.has_method("set_breakpoint_condition"):
+		Engine.get_singleton("EngineDebugger").call("set_breakpoint_condition", bp.line, bp.source, bp.condition)
+	if bp.hit_target > 0 and EngineDebugger.has_method("set_breakpoint_hit_target"):
+		Engine.get_singleton("EngineDebugger").call("set_breakpoint_hit_target", bp.line, bp.source, bp.hit_target)
+	if not bp.log_message.is_empty() and EngineDebugger.has_method("set_breakpoint_log"):
+		Engine.get_singleton("EngineDebugger").call("set_breakpoint_log", bp.line, bp.source, bp.log_message)
 	return true
 
 
